@@ -7,8 +7,10 @@ __pycache__/
 dist/
 .pytest_cache/
 .ruff_cache/
-benchmarks/results/
+benchmarks/results/*
+!benchmarks/results/.gitkeep
 benchmarks/results_accuracy/run.log
+benchmarks/results_drift/traces/
 .deepeval/
 .env
 
@@ -17,3 +19,11 @@ benchmarks/results_accuracy/run.log
 alerts.jsonl
 traces.jsonl
 
+
+# demo runs write here
+spaniq_demo_output/
+otel_traces.jsonl
+
+# legacy variance-run results referenced by BENCHMARK_METHODOLOGY.md
+!benchmarks/results/results.json
+!benchmarks/results/summary.md

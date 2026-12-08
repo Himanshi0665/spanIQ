@@ -7,7 +7,9 @@ spanIQ gives you deterministic LLM evaluation and production monitoring — no L
 ## Option A: Direct Python (no OTel, no infra)
 
 ```bash
-pip install spaniq
+# spanIQ is not on PyPI yet. Until it is, install from GitHub, and write
+# extras as "spaniq[otel] @ git+https://github.com/furyfist/spanIQ".
+pip install "git+https://github.com/furyfist/spanIQ"
 ```
 
 ```python
@@ -68,6 +70,10 @@ spaniq dashboard
 ```
 
 ---
+
+## Compare two runs
+
+See [CI.md](CI.md): `spaniq diff baseline.jsonl candidate.jsonl` reports which component drifted and exits 1 when one did.
 
 ## Run the determinism benchmark
 
