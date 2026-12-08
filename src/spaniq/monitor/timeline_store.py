@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 
 import numpy as np
+
+from spaniq.monitor._sqlite import connect
 
 _CREATE_TIMELINE = """
 CREATE TABLE IF NOT EXISTS timeline (
@@ -22,6 +25,8 @@ CREATE INDEX IF NOT EXISTS idx_timeline_ts ON timeline(timestamp);
 CREATE INDEX IF NOT EXISTS idx_timeline_metric ON timeline(metric_name, timestamp);
 CREATE INDEX IF NOT EXISTS idx_timeline_baseline ON timeline(baseline_id, timestamp);
 """
+
+SIGNAL_PREFIX = "signal."
 
 _ADD_COMPONENT_COLUMN = "ALTER TABLE timeline ADD COLUMN component TEXT NOT NULL DEFAULT 'default'"
 _CREATE_COMPONENT_INDEX = (
@@ -78,10 +83,8 @@ class TimelineStore:
         self.db_path = db_path
         self._init_db()
 
-    def _conn(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path)
-        conn.row_factory = sqlite3.Row
-        return conn
+    def _conn(self) -> AbstractContextManager[sqlite3.Connection]:
+        return connect(self.db_path)
 
     def _init_db(self) -> None:
         with self._conn() as conn:
@@ -125,6 +128,38 @@ class TimelineStore:
                 ),
             )
 
+    def record_signals(
+        self,
+        trace_id: str,
+        baseline_id: str,
+        signals: dict[str, float],
+        timestamp: str,
+        component: str = "default",
+    ) -> None:
+        """Store one trace's signals in a single transaction, as series named signal.<name>."""
+        if not signals:
+            return
+        with self._conn() as conn:
+            conn.executemany(
+                """
+                INSERT INTO timeline
+                  (trace_id, baseline_id, metric_name, score,
+                   threshold, passed, timestamp, metadata, component)
+                VALUES (?, ?, ?, ?, 0.0, 1, ?, NULL, ?)
+                """,
+                [
+                    (
+                        trace_id,
+                        baseline_id,
+                        f"{SIGNAL_PREFIX}{name}",
+                        float(value),
+                        timestamp,
+                        component,
+                    )
+                    for name, value in signals.items()
+                ],
+            )
+
     def query(
         self,
         metric_name: str,
@@ -132,6 +167,7 @@ class TimelineStore:
         since: str | None = None,
         component: str | None = None,
         ascending: bool = False,
+        baseline_id: str | None = None,
     ) -> list[TimelineRow]:
         """Return the last_n rows for a metric.
 
@@ -146,7 +182,10 @@ class TimelineStore:
         if component is not None:
             sql += " AND component = ?"
             params.append(component)
-        sql += " ORDER BY timestamp DESC LIMIT ?"
+        if baseline_id is not None:
+            sql += " AND baseline_id = ?"
+            params.append(baseline_id)
+        sql += " ORDER BY timestamp DESC, id DESC LIMIT ?"
         params.append(last_n)
 
         with self._conn() as conn:
@@ -174,17 +213,46 @@ class TimelineStore:
         component: str,
         metric_name: str,
         last_n: int = 500,
+        baseline_id: str | None = None,
     ) -> list[float]:
         rows = self.query(
-            metric_name=metric_name, last_n=last_n, component=component, ascending=True
+            metric_name=metric_name,
+            last_n=last_n,
+            component=component,
+            ascending=True,
+            baseline_id=baseline_id,
         )
         return [r.score for r in rows]
 
-    def components(self) -> list[str]:
+    def components(self, pipeline: str | None = None) -> list[str]:
+        """Distinct components, optionally only those of one PipelineMonitor pipeline."""
+        sql = "SELECT DISTINCT component FROM timeline"
+        params: list = []
+        if pipeline is not None:
+            sql += " WHERE baseline_id = ? || '/' || component"
+            params.append(pipeline)
+        with self._conn() as conn:
+            rows = conn.execute(sql + " ORDER BY component", params).fetchall()
+        return [r[0] for r in rows]
+
+    def pipelines(self) -> list[str]:
+        """Names of pipelines PipelineMonitor has recorded (baseline_id "<pipeline>/<component>")."""
         with self._conn() as conn:
             rows = conn.execute(
-                "SELECT DISTINCT component FROM timeline ORDER BY component"
+                "SELECT DISTINCT substr(baseline_id, 1, length(baseline_id) - length(component) - 1) "
+                "FROM timeline WHERE baseline_id LIKE '%/' || component ORDER BY 1"
             ).fetchall()
+        return [r[0] for r in rows]
+
+    def signal_names(self, pipeline: str | None = None) -> list[str]:
+        """Stored signal series (signal.<name>), optionally only for one pipeline."""
+        sql = "SELECT DISTINCT metric_name FROM timeline WHERE metric_name LIKE ?"
+        params: list = [f"{SIGNAL_PREFIX}%"]
+        if pipeline is not None:
+            sql += " AND baseline_id = ? || '/' || component"
+            params.append(pipeline)
+        with self._conn() as conn:
+            rows = conn.execute(sql + " ORDER BY 1", params).fetchall()
         return [r[0] for r in rows]
 
     def summary(self, metric_name: str, last_n: int = 200) -> TimelineSummary:
@@ -280,8 +348,5 @@ class TimelineStore:
         return [dict(r) for r in rows]
 
     def alert_count(self) -> int:
-        try:
-            with self._conn() as conn:
-                return conn.execute("SELECT COUNT(*) FROM alerts").fetchone()[0]
-        except Exception:
-            return 0
+        with self._conn() as conn:
+            return conn.execute("SELECT COUNT(*) FROM alerts").fetchone()[0]

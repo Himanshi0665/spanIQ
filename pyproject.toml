@@ -4,13 +4,13 @@ build-backend = "hatchling.build"
 
 [project]
 name = "spaniq"
-version = "0.4.0"
-description = "Deterministic LLM evaluation and production monitoring without LLM-as-judge"
+version = "0.5.0"
+description = "Detect when an LLM pipeline changes, blame the component, and spend judge calls where it matters"
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.10"
 authors = [{ name = "Himanshu", email = "im.furyfist@gmail.com" }]
-keywords = ["llm", "evaluation", "testing", "observability", "deterministic"]
+keywords = ["llm", "evaluation", "drift", "regression", "observability", "rag", "hallucination"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
@@ -25,11 +25,12 @@ dependencies = [
     "scipy>=1.11.0",
     "sentence-transformers>=3.0.0",
     "rich>=13.0.0",
-    "matplotlib>=3.8.0",
     "ruptures>=1.1.9",
 ]
 
 [project.optional-dependencies]
+# PNG chart export (timeline export, attribution --export, demos)
+viz = ["matplotlib>=3.8.0"]
 langfuse = ["langfuse>=4.0.0"]
 groq = ["groq>=1.0.0"]
 otel = [
@@ -38,6 +39,7 @@ otel = [
     "opentelemetry-exporter-otlp-proto-grpc>=1.20.0",
     "opentelemetry-exporter-otlp-proto-http>=1.20.0",
     "opentelemetry-semantic-conventions>=0.48b0",
+    "opentelemetry-proto>=1.20.0",
     "grpcio>=1.60.0",
 ]
 dashboard = [
@@ -53,7 +55,7 @@ benchmark = [
     "openai>=1.0.0",
     "groq>=1.0.0",
 ]
-all = ["spaniq[otel,dashboard,langfuse,groq,benchmark]"]
+all = ["spaniq[viz,otel,dashboard,langfuse,groq,benchmark]"]
 dev = [
     "pytest>=8.0",
     "pytest-xdist>=3.5",
@@ -66,6 +68,8 @@ spaniq = "spaniq.cli.runner:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/spaniq"]
+# Sample outputs live in docs/demo_output; demos write fresh ones to the working directory.
+exclude = ["src/spaniq/demos/output", "src/spaniq/demos/fixtures/cascade/attribution.png"]
 
 [tool.ruff]
 line-length = 100
